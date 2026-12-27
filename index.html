@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GameBase</title>
-<meta name="theme-color" content="#f5f5f7">
+<meta name="theme-color" content="#8fd0ee">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect rx='22' width='100' height='100' fill='%230071e3'/><text x='50' y='68' font-size='54' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>G</text></svg>">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -289,10 +289,13 @@ button.pcard{cursor:pointer}button.pcard:hover{transform:translateY(-6px)}
 footer{text-align:center;color:var(--mut);font-size:12px;padding:10px 0 30px}
 @media (max-width:700px){.tabs{position:fixed;bottom:0;left:0;right:0;border-radius:0;justify-content:space-around;padding:6px 6px calc(6px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-top:1px solid var(--line);z-index:25}.tab{flex:1;font-size:13px;padding:8px 4px}main{padding-bottom:110px}.h1{font-size:26px}.bar .spacer{flex:1}}
 </style>
+<link rel="stylesheet" href="theme.css?v=1">
 </head>
 <body>
+<script src="sea.js?v=1"></script>
 <div id="app"></div>
 <div class="toasts" id="toasts"></div>
+<script src="puzzle.js?v=1"></script>
 <script>
 // ===================== Konfiguration =====================
 const SUPABASE_URL = 'https://sjecnlygoqpsjdwdpjma.supabase.co';
@@ -346,7 +349,7 @@ async function loadAll() {
   const ids = [...new Set(S.players.map(p => p.duel_id))];
   if (ids.length) { const d = await sb.from('duels').select('*').in('id', ids).order('created_at', { ascending: false }); S.duels = d.data || []; } else S.duels = [];
   S.profile = S.users.find(x => x.id === S.me.id) || S.profile;
-  await Promise.all([loadMsgs(), loadFriends(), loadLb(), S.openDuel ? loadGameData(S.openDuel) : null, S.openDuel ? loadGChat(S.openDuel) : null]);
+  await Promise.all([loadMsgs(), loadFriends(), loadLb(), loadPuzzle(), S.openDuel ? loadGameData(S.openDuel) : null, S.openDuel ? loadGChat(S.openDuel) : null]);
   // Zug-Hinweise
   const turns = myTurn().map(d => d.id + ':' + (d.state?.turn || '') + ':' + (d.state?.qid || ''));
   if (S.lastTurns) myTurn().filter(d => !S.lastTurns.includes(d.id + ':' + (d.state?.turn || '') + ':' + (d.state?.qid || '')) && ['werbinich', 'schiffe'].includes(d.game) && S.openDuel !== d.id)
@@ -465,6 +468,8 @@ async function boot() {
   sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT') { S.me = null; renderLogin(); } });
 }
 function renderLogin(msg, mode) {
+  if (pz) { const G = pz; G.sync = null; pzClose(G); }
+  document.body.classList.remove('ingame');
   const reg = mode === 'register';
   $('#app').innerHTML = `<div class="login"><form class="card" id="lf">
     <div class="logo"><i>G</i>GameBase</div>
@@ -512,6 +517,7 @@ function shell(content) {
     <nav class="tabs">
       <button class="tab ${S.tab === 'duels' ? 'on' : ''}" data-tab="duels"><span class="l">Duelle</span><span class="s">⚔️</span>${badge ? `<span class="dot">${badge}</span>` : ''}</button>
       <button class="tab ${S.tab === 'new' ? 'on' : ''}" data-tab="new"><span class="l">Neues Duell</span><span class="s">＋</span></button>
+      <button class="tab ${S.tab === 'puzzle' ? 'on' : ''}" data-tab="puzzle"><span class="l">Puzzle</span><span class="s">🧩</span></button>
       <button class="tab ${S.tab === 'friends' ? 'on' : ''}" data-tab="friends"><span class="l">Freunde</span><span class="s">👥</span>${incomingReq().length ? `<span class="dot">${incomingReq().length}</span>` : ''}</button>
       <button class="tab ${S.tab === 'chat' ? 'on' : ''}" data-tab="chat"><span class="l">Nachrichten</span><span class="s">💬</span>${unreadTotal() ? `<span class="dot">${unreadTotal()}</span>` : ''}</button>
       <button class="tab ${S.tab === 'rank' ? 'on' : ''}" data-tab="rank"><span class="l">Rangliste</span><span class="s">🏆</span></button>
@@ -522,21 +528,26 @@ function shell(content) {
       ${S.menu ? `<div class="menu"><div class="who"><b style="color:var(--ink)">${esc(S.profile?.display_name)}</b><br>@${esc(S.profile?.username)}${S.profile?.is_admin ? ' · Admin' : ''}<div style="margin-top:6px">${rankBadge(myPoints())} <span style="font-size:12px">${myPoints()} Punkte</span></div></div>
         <button id="m-pw">🔑 Passwort ändern</button>${'Notification' in window && Notification.permission !== 'granted' ? '<button id="m-not">🔔 Benachrichtigungen an</button>' : ''}<button id="m-out">↩︎ Abmelden</button></div>` : ''}
     </div>
-  </div></header>
+  </div><div class="herot" aria-hidden="true"><b>GAMEBASE</b><span>Spiel gegen deine Freunde</span></div></header>
   <main class="wrap" id="main">${content}</main>
   <footer>GameBase · von Luca Kofler</footer>`;
 }
 function render(soft) {
   if (!S.me) return;
+  document.body.classList.toggle('ingame', !!S.openDuel);
   if (!S.openDuel) gchatHide();
   if (S.openDuel) return renderDuel(soft);
   if (soft && S.tab === 'chat' && $('#clist')) { updateChat(); return; }
   if (soft && S.tab === 'friends' && document.activeElement?.id === 'fsearch') return;
   if (soft && document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return; // beim Tippen nicht stören
-  const views = { duels: viewDuels, new: viewNew, rank: viewRank, admin: viewAdmin, chat: viewChat, friends: viewFriends };
+  const views = { duels: viewDuels, new: viewNew, rank: viewRank, admin: viewAdmin, chat: viewChat, friends: viewFriends, puzzle: viewPuzzle };
   const v = (views[S.tab] || viewDuels)();
+  if (soft && !S.menu && S.lastHtml === v.html + shell('') + (S.tab === 'rank' ? JSON.stringify(S.lb) : '') && $('#main')) return; // nichts Neues: nicht neu zeichnen
+  const openDays = [...document.querySelectorAll('.pzday')].map(d => d.open);
   $('#app').innerHTML = shell(v.html);
+  S.lastHtml = v.html + shell('') + (S.tab === 'rank' ? JSON.stringify(S.lb) : '');
   bindShell(); v.bind && v.bind();
+  if (soft) document.querySelectorAll('.pzday').forEach((d, i) => d.open = !!openDays[i]);
 }
 function bindShell() {
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.openDuel = null; S.menu = false; history.replaceState(null, '', location.pathname); render(); });
@@ -571,12 +582,14 @@ function viewDuels() {
   const sec = (t, arr, empty) => `<div class="sec-t">${t}</div>${arr.length ? `<div class="grid g2">${arr.map(duelCard).join('')}</div>` : `<div class="empty">${empty}</div>`}`;
   return {
     html: `<div class="h1">Hallo ${esc(S.profile.display_name.split(' ')[0])} 👋</div><div class="sub">Deine Duelle – alles aktualisiert sich live.</div>
+      ${pzPromo()}
       <div class="row"><button class="btn" id="go-new">＋ Neues Duell</button></div>
       ${inv.length ? sec('Einladungen', inv, '') : ''}
       ${sec('Du bist dran', turn, 'Gerade nichts zu tun. Fordere jemanden heraus!')}
       ${waiting.length ? sec('Warte auf andere', waiting, '') : ''}
       ${sec('Beendet', done, 'Noch keine beendeten Duelle.')}`,
     bind() {
+      const pg = $('#pz-go'); if (pg) pg.onclick = () => { S.tab = 'puzzle'; render(); };
       $('#go-new').onclick = () => { S.tab = 'new'; render(); };
       document.querySelectorAll('[data-open]').forEach(c => c.onclick = e => { if (e.target.closest('button')) return; openDuel(c.dataset.open); });
       document.querySelectorAll('[data-acc]').forEach(b => b.onclick = async () => { const { error } = await sb.rpc('respond_invite', { p_duel: b.dataset.acc, p_accept: true }); if (error) return toast(errMsg(error), 1); await loadAll(); openDuel(b.dataset.acc); });
@@ -779,6 +792,7 @@ function gchatRender(force) {
 }
 function closeDuel() { S.openDuel = null; history.replaceState(null, '', location.pathname); S.tab = 'duels'; render(); }
 function renderDuel(soft) {
+  document.body.classList.add('ingame'); S.lastHtml = null;
   const d = S.duels.find(x => x.id === S.openDuel);
   if (!d) { $('#app').innerHTML = shell('<div class="empty">Duell nicht gefunden.</div>'); bindShell(); return; }
   if (soft && document.activeElement?.id === 'gci') { updateSide(d); return; }
@@ -1438,6 +1452,7 @@ function showHelp() {
     <h3>🎭 Wer bin ich?</h3><p>Ab 2 Spielern. Wer das Spiel erstellt, startet es, sobald alle angenommen haben. Die Namen werden entweder <b>zufällig</b> verteilt (berühmte Personen und Figuren) oder <b>gegenseitig vergeben</b>: Dann denkt sich jeder einen Namen für die Person nach ihm in der Reihe aus (oder nimmt per 🎲 einen zufälligen). Das wählt, wer das Spiel startet. Deinen eigenen Namen siehst du nicht, die der anderen schon. Wer dran ist, stellt eine Ja/Nein-Frage. Alle anderen stimmen <b>RICHTIG</b> oder <b>FALSCH</b> ab – es zählt die Mehrheit (bei Gleichstand FALSCH). Bei RICHTIG darfst du nochmal fragen, bei FALSCH ist der Nächste dran. Mit „Lösen“ rätst du deinen Namen (kleine Tippfehler und nur der Nachname zählen auch). Falsch geraten = der Nächste ist dran. Gewonnen hat, wer zuerst richtig rät; die anderen spielen um die Plätze weiter.</p>
     <h3>🚢 Schiffe versenken</h3><p>Zu zweit. Beide platzieren ihre Flotte (5er, 4er, zwei 3er, 2er – mit „Neu mischen“ zufällig), dann „Bereit“. Wer beginnt, wird ausgelost. Klick auf ein Feld beim Gegner: <b>Wasser</b> = der andere ist dran, <b>Treffer</b> = du darfst nochmal. Wer zuerst alle 17 Schiffsfelder trifft, gewinnt.</p>
     <h3>🎲 Mensch ärgere dich nicht</h3><p>2–4 Spieler. Wer das Spiel erstellt, startet es, sobald die anderen angenommen haben. Mit einer <b>6</b> kommst du raus aufs Startfeld und darfst nochmal würfeln. Solange keine Figur auf dem Spielfeld steht, hast du 3 Versuche. Nach dem Würfeln leuchten die Figuren, die ziehen können – antippen. Landest du auf einer gegnerischen Figur, fliegt sie zurück ins Haus (mit gebührender Häme 😈). Auf eigene Figuren darfst du nicht ziehen, im Ziel wird nicht übersprungen und nur exakt eingezogen. Wer zuerst alle 4 Figuren im Ziel hat, gewinnt. Leertaste = würfeln.</p>
+    <h3>🧩 Daily Puzzle</h3><p>Jeden Tag um Mitternacht kommt ein neues Bild mit 140 Teilen, für alle dasselbe. Zieh die Teile an ihren Platz: Passende Teile rasten aneinander ein, am richtigen Platz im Rahmen sitzen sie fest. <b>Rand</b> blendet alles außer den Randteilen aus, <b>Vorlage</b> zeigt das fertige Bild, <b>Alles</b> zeigt wieder alle Teile. Zoomen geht mit dem Mausrad oder zwei Fingern, verschieben am freien Hintergrund. Die Uhr läuft nur, solange das Puzzle offen ist. Schließt du es oder wechselst den Tab, macht sie Pause und dein Stand bleibt gespeichert. Alle Spieler sehen, wer wie lange gebraucht hat. Punkte für die Rangliste gibt es dafür nicht.</p>
     <h3>💬 Spiel-Chat</h3><p>In jedem Spiel gibt es rechts unten den Knopf <b>💬 Chat</b>. Damit öffnest du einen Gruppenchat für alle Spieler dieser Runde – inklusive Schnell-Antworten wie „GG“ oder „Na warte! 😤“. Neue Nachrichten zeigt ein roter Zähler am Knopf.</p>
     <h3>🃏 Hosn obe (Schwimmen / 31)</h3><p>2–9 Spieler, jeder hat 3 Leben (❤️). Jeder bekommt 3 Karten, 3 liegen offen in der Mitte. Gezählt wird nur eine Farbe: Ass 11, Bild/10 je 10, sonst der Zahlwert. Drei gleiche Karten = 30½, drei Asse = <b>Feuer</b> (32). Wer dran ist: <b>eine Karte tauschen</b> (eigene + Mitte antippen), <b>alle 3 tauschen</b>, <b>schieben</b> oder <b>klopfen</b>. Schieben alle, kommen neue Karten in die Mitte. Nach dem Klopfen ist jeder noch einmal dran, dann wird aufgedeckt. Wer 31 hat („Hosn“), deckt sofort auf. Die wenigsten Punkte verlieren ein Leben (bei Feuer alle anderen). Ohne Leben <b>schwimmst</b> du 🏊 – noch ein Verlust und du gehst <b>unter</b> 💀. Wer als Letzter übrig ist, gewinnt. Die nächste Runde startet nach 12 Sekunden automatisch.</p>
     <h3>👀 Live-Stand</h3><p>Rechts (am Handy oben) siehst du live, wie viele Versuche jeder hat und wer schon fertig ist – aber <b>nie, was die anderen eingeben</b>. Das Lösungswort wird erst angezeigt, wenn alle fertig sind.</p>
