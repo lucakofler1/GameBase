@@ -24,7 +24,7 @@ function viewPuzzle() {
   if (!P) return { html: '<div class="h1">Daily Puzzle</div><div class="empty">Lade …</div>', bind() { loadPuzzle().then(() => { if (S.pz) render(); }); } };
   const m = pzMine(), medal = ['🥇', '🥈', '🥉'];
   let place = 0;
-  const rows = P.today.map(t => `<div class="lrow"><span class="pzpl">${t.done ? (medal[place++] || place + '.') : '·'}</span>${av(t.u)}<div style="flex:1;min-width:0"><b>${esc(user(t.u).display_name)}${t.u === S.me.id ? ' (du)' : ''}</b><div class="meta">${t.done ? 'Gelöst' : t.live ? '<span class="live">● puzzelt gerade</span>' : 'Pause'}</div>${t.done ? '' : `<div class="prog"><div style="width:${pzPct(t.placed)}%;background:var(--acc)"></div></div>`}</div><div style="text-align:right"><div class="big">${t.done ? pzTime(t.ms) : pzPct(t.placed) + ' %'}</div></div></div>`).join('');
+  const rows = P.today.map(t => `<div class="lrow"><span class="pzpl">${t.done ? (medal[place++] || place + '.') : '·'}</span>${av(t.u)}<div style="flex:1;min-width:0"><b>${esc(user(t.u).display_name)}${t.u === S.me.id ? ' (du)' : ''}</b><div class="meta">${t.done ? 'Gelöst' : t.live ? '<span class="live">● puzzelt gerade</span>' : 'Pause'}</div>${t.done ? '' : `<div class="prog"><div style="width:${pzPct(t.placed)}%;background:var(--acc)"></div></div>`}</div><div style="text-align:right"><div class="big">${pzTime(t.ms)}</div>${t.done ? '' : `<div class="meta">${pzPct(t.placed)} %</div>`}</div></div>`).join('');
   const past = P.past.map(d => `<details class="pzday"><summary><img src="${pzImg(d.n, 42, 30)}" alt="" loading="lazy"><span class="n"><b>#${d.n} · ${pzDay(d.day)}</b><small>🥇 ${esc(user(d.times[0].u).display_name)}</small></span><span class="big">${pzTime(d.times[0].ms)}</span></summary>${d.times.map((t, i) => `<div class="prow"><span class="pzpl">${i + 1}.</span>${av(t.u)}<span class="n">${esc(user(t.u).display_name)}</span><b>${pzTime(t.ms)}</b></div>`).join('')}</details>`).join('');
   const stats = P.stats.map(s => `<tr${s.u === S.me.id ? ' class="mine"' : ''}><td><div class="row" style="gap:8px;flex-wrap:nowrap">${av(s.u)}${esc(user(s.u).display_name)}</div></td><td class="num">${s.wins}</td><td class="num">${s.solved}</td><td class="num">${pzTime(s.best)}</td><td class="num">${pzTime(s.avg)}</td></tr>`).join('');
   return {
@@ -35,7 +35,7 @@ function viewPuzzle() {
     <div class="card"><h3>Zeiten heute</h3>${rows || '<p class="pzhint">Noch niemand gestartet. Hol dir die erste Zeit!</p>'}</div></div>
     ${past ? `<div class="sec-t">Letzte 7 Tage</div><div class="pzpast">${past}</div>` : ''}
     ${stats ? `<div class="sec-t">Puzzle-Bestenliste</div><div class="card" style="padding:8px 16px;overflow-x:auto"><table><thead><tr><th>Spieler</th><th class="num">Tagessiege</th><th class="num">Gelöst</th><th class="num">Bestzeit</th><th class="num">Schnitt</th></tr></thead><tbody>${stats}</tbody></table></div>` : ''}`,
-    bind() { const b = $('#pz-start'); if (b) b.onclick = () => { b.disabled = true; pzOpen(P.day, P.n); }; }
+    bind() { const b = $('#pz-start'); if (b) b.onclick = () => { b.disabled = true; pzOpen({ day: P.day }, P.n); }; }
   };
 }
 
@@ -88,14 +88,17 @@ function pzSlots(asp) {
 const pzLoad = src => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => no(new Error('Bild konnte nicht geladen werden')); i.src = src; });
 
 // ---------- Spiel ----------
-async function pzOpen(day, n) {
+// ref: { day } fürs Daily Puzzle oder { duel } fürs Puzzle-Duell
+async function pzOpen(ref, n) {
   if (pz) return;
+  const { day, duel } = ref, key = duel ? { p_duel: duel } : { p_day: day }, fn = duel ? 'pzd_' : 'puzzle_';
   const el = document.createElement('div'); el.id = 'pz';
   el.innerHTML = `<div class="pzbar"><button data-a="close" title="Speichern und schließen">✕<span> Schließen</span></button><div class="clock" id="pzclock">0:00</div><div class="pzp"><div class="prog"><div id="pzprog"></div></div><span id="pzcount"></span></div>
     <button data-a="edge" title="Nur Randteile zeigen">▣<span> Rand</span></button><button data-a="peek" title="Fertiges Bild zeigen">◉<span> Vorlage</span></button><button data-a="fit" title="Alles zeigen">⤢<span> Alles</span></button><button data-a="pause" title="Pause">❚❚</button></div>
+    <div class="pzlive" id="pzlive"></div>
     <div class="pzstage"><canvas></canvas><img class="peek" alt="Vorlage" hidden><div class="pzov" id="pzov"><b>Teile werden geschnitten …</b></div></div>`;
   document.body.appendChild(el); document.body.classList.add('pzopen');
-  const G = pz = { day, n, el, cv: el.querySelector('canvas'), ov: el.querySelector('#pzov'), ms: 0, sync: null, view: { s: 1, x: 0, y: 0 }, edge: false, ptr: new Map(), flash: [], dead: false };
+  const G = pz = { day, duel, call: (a, x) => sb.rpc(fn + a, { ...key, ...x }), n, el, cv: el.querySelector('canvas'), ov: el.querySelector('#pzov'), ms: 0, sync: null, view: { s: 1, x: 0, y: 0 }, edge: false, ptr: new Map(), flash: [], dead: false };
   G.g = G.cv.getContext('2d');
   el.querySelector('.pzbar').onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a) pzAct(G, a); };
   try {
@@ -103,12 +106,12 @@ async function pzOpen(day, n) {
     if (G.dead) return;
     el.querySelector('.peek').src = img.src;
     const rnd = pzRng(n + 77); G.paths = pzPaths(rnd); G.img = pzCut(img, G.paths);
-    const { data, error } = await sb.rpc('puzzle_start', { p_day: day }); if (error) throw error;
-    if (G.dead) { sb.rpc('puzzle_beat', { p_day: day, p_state: null, p_placed: 0, p_pause: true }); return; }
+    const { data, error } = await G.call('start'); if (error) throw error;
+    if (G.dead) { G.call('beat', { p_state: null, p_placed: 0, p_pause: true }); return; }
     G.ms = data.ms; G.sync = performance.now();
     pzSize(G); pzRestore(G, data.state, rnd); pzFit(G); pzBind(G);
-    G.ov.hidden = true; G.beat = setInterval(() => pzBeat(G), 10000); G.tick = setInterval(() => pzClock(G), 250); pzClock(G); pzProgress(G);
-    pzBeat(G);
+    G.ov.hidden = true; G.beat = setInterval(() => pzBeat(G), 5000); G.livet = setInterval(() => pzLive(G), 4000); G.tick = setInterval(() => { pzClock(G); pzLiveTick(G); }, 250); pzClock(G); pzProgress(G);
+    pzBeat(G).then(() => pzLive(G));
   } catch (e) {
     G.ov.innerHTML = `<b>Das hat nicht geklappt</b><p>${esc(errMsg(e))}</p><button class="btn">Zurück</button>`; G.ov.querySelector('button').onclick = () => pzClose(G);
   }
@@ -136,22 +139,46 @@ function pzProgress(G) { const p = pzPlaced(G); G.el.querySelector('#pzprog').st
 
 async function pzBeat(G, pause) {
   if (G.sync == null && !pause) return;
-  const { data, error } = await sb.rpc('puzzle_beat', { p_day: G.day, p_state: pzState(G), p_placed: pzPlaced(G), p_pause: !!pause });
+  const { data, error } = await G.call('beat', { p_state: pzState(G), p_placed: pzPlaced(G), p_pause: !!pause });
+  if (error && /Kein laufendes/.test(errMsg(error))) { if (!G.dead && !G.finishing) { G.done = true; toast('Dieses Puzzle wurde beendet', 1); pzClose(G); } return error; }
   if (error) { if (!G.warned) toast('Keine Verbindung – dein Stand wird gerade nicht gespeichert', 1); G.warned = true; return error; }
   G.warned = false; G.ms = Number(data); if (G.sync != null) G.sync = performance.now();
 }
+// ---------- Live-Stand der anderen ----------
+async function pzLive(G) {
+  const { data, error } = await sb.rpc('puzzle_live', { p_duel: G.duel || null, p_day: G.day || null });
+  if (error || !data) return;
+  if (G.live) data.filter(x => x.done && x.u !== S.me.id && G.live.some(o => o.u === x.u && !o.done)).forEach(x => toast(`🏁 ${user(x.u).display_name} ist fertig: ${pzTime(x.ms)}`));
+  G.live = data; G.liveAt = performance.now();
+  const box = G.el.querySelector('#pzlive'), others = data.filter(x => x.u !== S.me.id);
+  box.innerHTML = others.length ? others.map(x => `<div class="pzopp ${x.done ? 'done' : x.live ? '' : 'idle'}">${av(x.u)}<div class="i"><div class="r"><span class="nm">${esc(user(x.u).display_name)}</span><span class="tm" data-u="${x.u}"></span><span class="pc2">${x.done ? '🏁' : pzPct(x.placed) + ' %'}</span></div><div class="prog"><div style="width:${x.done ? 100 : pzPct(x.placed)}%"></div></div></div></div>`).join('') : `<span class="none">${G.duel ? 'Noch keine Gegner dabei' : 'Heute puzzelt sonst noch niemand'}</span>`;
+  pzLiveTick(G);
+}
+function pzLiveTick(G) {
+  if (!G.live) return; const d = performance.now() - G.liveAt;
+  G.el.querySelectorAll('.tm').forEach(e => { const x = G.live.find(o => o.u === e.dataset.u); if (x) e.textContent = pzTime(x.ms + (x.live ? d : 0)); });
+}
+// ---------- Puzzle-Duell ----------
+function pzDuelHtml(d, me) {
+  const n = d.state?.img || 1, playing = d.status === 'open' && me?.status === 'playing', full = d.status === 'finished' || me?.status === 'solved';
+  return `<div class="pzhero"><div class="pic ${full ? 'done' : ''}"><img src="${full ? pzImg(n, 1050, 750) : pzImg(n, 42, 30)}" alt="${full ? 'Das fertige Puzzle' : 'Grobe Vorschau des Bildes'}"></div>
+    ${playing ? `<button class="btn pzstart" id="pzd-start">▼ ${me.attempts ? `Weiterpuzzeln · ${me.best_rank || 0} %` : 'Puzzle starten'} ▼</button><p class="pzhint">Alle bekommen dasselbe Bild mit ${PZ.N} Teilen. Beim Puzzeln siehst du oben live die Uhr und den Fortschritt der anderen. Die kürzeste Zeit gewinnt.</p>`
+      : me?.status === 'solved' ? `<div class="pzres"><span>Deine Zeit</span><b>${pzTime(me.attempts * 1000)}</b>${d.status === 'open' ? '<small>Die anderen puzzeln noch.</small>' : ''}</div>` : ''}</div>`;
+}
+function bindPzDuel(d) { const b = $('#pzd-start'); if (b) b.onclick = () => { b.disabled = true; pzOpen({ duel: d.id }, d.state?.img || 1); }; }
+
 function pzPause(G) {
   if (G.sync == null || G.finishing) return;
   G.ms = pzNow(G); G.sync = null; G.drag = null; G.ptr.clear(); pzBeat(G, true);
   G.ov.hidden = false; G.ov.innerHTML = '<b>Pause</b><p>Die Uhr steht. Dein Stand ist gespeichert.</p><button class="btn">Weiterpuzzeln</button>';
-  G.ov.querySelector('button').onclick = async e => { e.target.disabled = true; const { data, error } = await sb.rpc('puzzle_start', { p_day: G.day }); if (error) { e.target.disabled = false; return toast(errMsg(error), 1); } G.ms = data.ms; G.sync = performance.now(); G.ov.hidden = true; pzDraw(G); };
+  G.ov.querySelector('button').onclick = async e => { e.target.disabled = true; const { data, error } = await G.call('start'); if (error) { e.target.disabled = false; return toast(errMsg(error), 1); } G.ms = data.ms; G.sync = performance.now(); G.ov.hidden = true; pzDraw(G); };
 }
 async function pzClose(G) {
   if (G.dead) return; G.dead = true;
-  clearInterval(G.beat); clearInterval(G.tick); G.unbind?.();
+  clearInterval(G.beat); clearInterval(G.tick); clearInterval(G.livet); G.unbind?.();
   const save = G.sync != null && !G.done ? pzBeat(G, true) : null; G.sync = null;
   G.el.remove(); document.body.classList.remove('pzopen'); pz = null;
-  await save; await loadPuzzle(); render();
+  await save; if (G.duel) await loadAll(); else await loadPuzzle(); render();
 }
 function pzAct(G, a) {
   if (a === 'close') return pzClose(G);
@@ -259,14 +286,15 @@ function pzTick() { try { audioCtx = audioCtx || new (window.AudioContext || win
 async function pzFinish(G) {
   if (G.finishing) return; G.finishing = true; G.ms = pzNow(G); G.sync = null; clearInterval(G.beat); pzFit(G); pzDraw(G);
   const send = async () => {
-    const b = await sb.rpc('puzzle_beat', { p_day: G.day, p_state: pzState(G), p_placed: PZ.N, p_pause: false });
-    return b.error ? b : sb.rpc('puzzle_finish', { p_day: G.day });
+    const b = await G.call('beat', { p_state: pzState(G), p_placed: PZ.N, p_pause: false });
+    return b.error ? b : G.call('finish');
   };
   const { data, error } = await send();
   G.ov.hidden = false;
   if (error) { G.ov.innerHTML = `<b>Geschafft!</b><p>Deine Zeit konnte noch nicht gespeichert werden: ${esc(errMsg(error))}</p><button class="btn">Nochmal speichern</button>`; G.ov.querySelector('button').onclick = () => { G.ov.hidden = true; G.finishing = false; pzFinish(G); }; return; }
-  G.done = true; G.ms = Number(data); pzClock(G); sfx('win'); await loadPuzzle();
-  const list = (S.pz?.day === G.day ? S.pz.today.filter(t => t.done) : S.pz?.past.find(p => p.day === G.day)?.times) || [], pl = list.findIndex(t => t.u === S.me.id) + 1;
-  G.ov.classList.add('win'); G.ov.innerHTML = `<b>Geschafft!</b><div class="t">${pzTime(G.ms)}</div><p>${pl === 1 ? 'Bestzeit für dieses Puzzle' : pl ? `Platz ${pl} von ${list.length}` : ''}</p><button class="btn">Zu den Zeiten</button>`;
-  G.ov.querySelector('button').onclick = () => { S.tab = 'puzzle'; S.openDuel = null; pzClose(G); };
+  G.done = true; G.ms = Number(data); pzClock(G); sfx('win'); await pzLive(G);
+  const all = G.live || [], list = all.filter(x => x.done), pl = list.findIndex(x => x.u === S.me.id) + 1, open = all.length - list.length;
+  const txt = !pl ? '' : G.duel ? (all.length < 2 ? '' : open ? `${pl === 1 ? 'Du liegst vorne' : `Platz ${pl}`}, ${open === 1 ? 'einer puzzelt' : open + ' puzzeln'} noch` : pl === 1 ? 'Du hast gewonnen!' : `Platz ${pl} von ${list.length}`) : pl === 1 ? 'Bestzeit für dieses Puzzle' : `Platz ${pl} von ${list.length}`;
+  G.ov.classList.add('win'); G.ov.innerHTML = `<b>Geschafft!</b><div class="t">${pzTime(G.ms)}</div>${txt ? `<p>${txt}</p>` : ''}<button class="btn">${G.duel ? 'Zum Duell' : 'Zu den Zeiten'}</button>`;
+  G.ov.querySelector('button').onclick = () => { if (!G.duel) { S.tab = 'puzzle'; S.openDuel = null; } pzClose(G); };
 }
